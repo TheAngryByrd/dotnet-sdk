@@ -473,7 +473,7 @@ namespace Microsoft.NET.Build.Tasks.UnitTests
 
             IEnumerable<ITaskItem> fileDeps;
 
-            // Assert asset properties are raised as metadata            
+            // Assert asset properties are raised as metadata
             // Resource Assemblies
             fileDeps = task.FileDependencies
                 .Where(t => t.ItemSpec == "LibB/1.2.3/lib/file/R2.resources.dll");
@@ -697,6 +697,101 @@ namespace Microsoft.NET.Build.Tasks.UnitTests
         }
 
         [Fact]
+        public void ItDetectsFSharpAnalyzers()
+        {
+            var projectLanguage = "F#";
+
+            // expected included analyzers
+            string[] expectIncluded = new string[] {
+                "analyzers/dotnet/IncludedAlpha.dll",
+                "analyzers/dotnet/fs/IncludedBeta.dll",
+                "analyzers/dotnet/fs/vb/IncludedChi.dll",
+            };
+
+            // expected excluded files
+            string[] expectExcluded = new string[] {
+                "analyzers/dotnet/vb/ExcludedAlpha.dll",
+                "analyzers/dotnet/cs/ExcludedBeta.dll",
+                "analyzers/dotnet/ExcludedChi.txt",
+                "analyzers/dotnet/cs/ExcludedDelta.txt",
+                "dotnet/ExcludedEpsilon.dll",
+                "dotnet/cs/ExcludedZeta.dll"
+            };
+
+            var libCFiles = new List<string>()
+            {
+                "lib/file/G.dll", "lib/file/H.dll", "lib/file/I.dll"
+            };
+            libCFiles.AddRange(expectIncluded);
+            libCFiles.AddRange(expectExcluded);
+
+            string libCDefn = CreateLibrary("LibC/1.2.3", "package", libCFiles.ToArray());
+            string lockFileContent = CreateLockFileSnippet(
+                targets: new string[] {
+                    CreateTarget(".NETCoreApp,Version=v1.0", TargetLibA, TargetLibB, TargetLibC),
+                    CreateTarget(".NETCoreApp,Version=v1.0/osx.10.11-x64", TargetLibB, TargetLibC),
+                },
+                libraries: new string[] {
+                    LibADefn, LibBDefn, libCDefn
+                },
+                projectFileDependencyGroups: new string[] { ProjectGroup, NETCoreGroup, NETCoreOsxGroup }
+            );
+
+            LockFile lockFile = TestLockFiles.CreateLockFile(lockFileContent);
+            var task = new ResolvePackageDependencies(lockFile, new MockPackageResolver())
+            {
+                ProjectAssetsFile = lockFile.Path,
+                ProjectPath = null,
+                ProjectLanguage = projectLanguage // set language
+            };
+
+
+            task.Execute().Should().BeTrue();
+
+            IEnumerable<ITaskItem> fileDefns;
+
+            fileDefns = task.FileDefinitions
+                .Where(t => t.GetMetadata(MetadataKeys.Type) == "AnalyzerAssembly");
+
+            fileDefns.Count().Should().Be(expectIncluded.Length);
+
+            var expectedTargets = new string[] {
+                "netcoreapp1.0",
+                "netcoreapp1.0/osx.10.11-x64"
+            };
+
+            foreach (var analyzer in expectIncluded)
+            {
+                var fileKey = $"LibC/1.2.3/{analyzer}";
+                var item = task.FileDefinitions.Where(t => t.ItemSpec == fileKey).First();
+                item.GetMetadata(MetadataKeys.Type).Should().Be("AnalyzerAssembly");
+                item.GetMetadata(MetadataKeys.Path).Should().Be(analyzer);
+
+                // expect two file dependencies for each, one per target
+                var fileDeps = task.FileDependencies.Where(t => t.ItemSpec == fileKey);
+
+                fileDeps.Count().Should().Be(2);
+
+                fileDeps.Select(f => f.GetMetadata(MetadataKeys.ParentTarget))
+                    .Should().Contain(expectedTargets);
+
+                fileDeps.All(f => f.GetMetadata(MetadataKeys.ParentPackage) == "LibC/1.2.3");
+            }
+
+            foreach (var otherFile in expectExcluded)
+            {
+                var fileKey = $"LibC/1.2.3/{otherFile}";
+                var item = task.FileDefinitions.Where(t => t.ItemSpec == fileKey).First();
+                item.GetMetadata(MetadataKeys.Type).Should().NotBe("AnalyzerAssembly");
+
+                // expect no file dependencies for each
+                task.FileDependencies.Where(t => t.ItemSpec == fileKey)
+                    .Should().BeEmpty();
+            }
+
+        }
+
+        [Fact]
         public void ItUsesResolvedPackageVersionFromSameTarget()
         {
             string targetLibC = CreateTargetLibrary("LibC/1.2.3", "package",
@@ -727,7 +822,7 @@ namespace Microsoft.NET.Build.Tasks.UnitTests
 
             chiDeps.Count().Should().Be(2);
 
-            // Dep.Lib.Chi has version range [4.0.0, 5.0.0), but the version assigned 
+            // Dep.Lib.Chi has version range [4.0.0, 5.0.0), but the version assigned
             // is that of the library in the same target
 
             chiDeps.Where(t => t.GetMetadata(MetadataKeys.ParentTarget) == "netcoreapp1.0")
@@ -743,14 +838,14 @@ namespace Microsoft.NET.Build.Tasks.UnitTests
         public void ItMarksTransitiveProjectReferences()
         {
             // --------------------------------------------------------------------------
-            // Given the following layout, only ProjC and ProjE are transitive references 
+            // Given the following layout, only ProjC and ProjE are transitive references
             // (ProjB and ProjD are direct references, and ProjF is declared private in ProjC):
             //
             //     TestProject (i.e. current project assets file)
-            //        -> ProjB 
+            //        -> ProjB
             //           -> ProjC
-            //              -> ProjD 
-            //              -> ProjE 
+            //              -> ProjD
+            //              -> ProjE
             //              -> ProjF (PrivateAssets=Compile)
             //        -> ProjD
             // --------------------------------------------------------------------------

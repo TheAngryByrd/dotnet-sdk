@@ -54,16 +54,20 @@ namespace Microsoft.NET.Build.Tasks
 
             bool CS() => file.IndexOf("/cs/", StringComparison.OrdinalIgnoreCase) >= 0;
             bool VB() => file.IndexOf("/vb/", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool FS() => file.IndexOf("/fs/", StringComparison.OrdinalIgnoreCase) >= 0;
 
             bool FileMatchesProjectLanguage()
             {
                 switch (projectLanguage)
                 {
                     case "C#":
-                        return CS() || !VB();
+                        return CS() || (!VB() && !FS());
 
                     case "VB":
-                        return VB() || !CS();
+                        return VB() || (!CS() && !FS());
+
+                    case "F#":
+                        return FS() || (!CS() && !VB());
 
                     default:
                         return false;

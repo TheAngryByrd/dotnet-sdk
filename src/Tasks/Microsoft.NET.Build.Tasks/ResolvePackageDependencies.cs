@@ -103,7 +103,7 @@ namespace Microsoft.NET.Build.Tasks
         }
 
         /// <summary>
-        /// Optional the Project Language (E.g. C#, VB)
+        /// Optional the Project Language (E.g. C#, VB, F#)
         /// </summary>
         public string ProjectLanguage
         {
